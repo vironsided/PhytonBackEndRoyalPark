@@ -1,0 +1,500 @@
+{% extends "base.html" %}
+{% block title %}Резиденты{% endblock %}
+{% block content %}
+
+<h4 class="mb-3">Резиденты</h4>
+
+{% set err = request.query_params.get('error') %}
+{% set ok = request.query_params.get('ok') %}
+{% if err %}<div class="alert alert-danger">Ошибка: {{ err }}</div>{% endif %}
+{% if ok == 'created' %}<div class="alert alert-success">Резидент создан</div>{% endif %}
+{% if ok == 'updated' %}<div class="alert alert-success">Резидент обновлён</div>{% endif %}
+{% if ok == 'deleted' %}<div class="alert alert-success">Резидент удалён</div>{% endif %}
+
+<form class="row g-2 align-items-end mb-3" method="get" action="/residents">
+  <div class="col-md-2">
+    <label class="form-label">Блок</label>
+    <select name="block_id" class="form-select">
+      <option value="" {{ 'selected' if not block_id }}>Все</option>
+      {% for b in blocks %}
+        <option value="{{ b.id }}" {{ 'selected' if block_id|string == b.id|string }}>{{ b.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <label class="form-label">Статус</label>
+    <select name="status" class="form-select">
+      <option value="" {{ 'selected' if not status }}>Все</option>
+      <option value="ACTIVE" {{ 'selected' if status=='ACTIVE' }}>Активен</option>
+      <option value="INACTIVE" {{ 'selected' if status=='INACTIVE' }}>Не активен</option>
+    </select>
+  </div>
+  <div class="col-md-2">
+    <label class="form-label">Тип</label>
+    <select name="rtype" class="form-select">
+      <option value="" {{ 'selected' if not rtype }}>Все</option>
+      <option value="OWNER" {{ 'selected' if rtype=='OWNER' }}>Частный дом</option>
+      <option value="TENANT" {{ 'selected' if rtype=='TENANT' }}>Арендатор</option>
+      <option value="SUBTENANT" {{ 'selected' if rtype=='SUBTENANT' }}>Субарендатор</option>
+      <option value="OFFICE" {{ 'selected' if rtype=='OFFICE' }}>Офис</option>
+    </select>
+  </div>
+  <div class="col-md-3">
+    <label class="form-label">Поиск</label>
+    <input name="q" value="{{ q or '' }}" class="form-control" placeholder="Имя, телефон, e-mail, № дома">
+  </div>
+
+  <div class="col-3 d-flex gap-2">
+    <button class="btn btn-outline-secondary" type="submit">Фильтр</button>
+    <a class="btn btn-outline-warning" href="/residents">Очистить</a>
+    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#residentModal"
+            onclick="ResidentModal.openCreate()">Создать</button>
+  </div>
+</form>
+
+<div class="card">
+  <div class="card-body">
+    <div class="table-responsive">
+      <table class="table table-dark table-striped align-middle mb-0">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Блок</th>
+            <th>№</th>
+            <th>Тип / Оформлено</th>
+            <th>Статус</th>
+            <th>Владелец</th>
+            <th>Контакты</th>
+            <th>Счётчики</th>
+            <th style="width:220px;">Действия</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in residents %}
+          <tr>
+            <td>{{ r.id }}</td>
+            <td>{{ r.block.name }}</td>
+            <td>{{ r.unit_number }}</td>
+            <td>
+              {% if r.resident_type == ResidentType.OWNER %}Частный дом
+              {% elif r.resident_type == ResidentType.TENANT %}Арендатор
+              {% elif r.resident_type == ResidentType.SUBTENANT %}Субарендатор
+              {% else %}Офис{% endif %}
+              /
+              {% if r.customer_type == CustomerType.INDIVIDUAL %}ФЛ{% else %}ЮЛ{% endif %}
+            </td>
+            <td>{% if r.status == ResidentStatus.ACTIVE %}Активен{% else %}Не активен{% endif %}</td>
+            <td>{{ r.owner_full_name or '—' }}</td>
+            <td>
+              {% if r.owner_phone %}<div>{{ r.owner_phone }}</div>{% endif %}
+              {% if r.owner_email %}<div>{{ r.owner_email }}</div>{% endif %}
+              {% if not r.owner_phone and not r.owner_email %}—{% endif %}
+            </td>
+            <td>{{ r.meters|length }}</td>
+            <td>
+              <div class="d-flex gap-2">
+                <button class="btn btn-sm btn-outline-info"
+                        data-bs-toggle="modal" data-bs-target="#residentModal"
+                        onclick="ResidentModal.openEdit({{ r.id }})">Редактировать</button>
+                <form method="post" action="/residents/{{ r.id }}/delete"
+                      onsubmit="return confirm('Удалить резидента {{ r.unit_number }}?')">
+                  <button class="btn btn-sm btn-outline-danger">Удалить</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+            <tr><td colspan="9" class="text-secondary">Пока нет резидентов</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{# МОДАЛКА СОЗДАТЬ/РЕДАКТИРОВАТЬ #}
+<div class="modal fade" id="residentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <form method="post" id="residentForm">
+        <div class="modal-header">
+          <h5 class="modal-title" id="residentModalTitle">Создать резидента</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+        </div>
+        <div class="modal-body">
+          <div id="residentAlert" class="alert alert-danger d-none"></div>
+
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">Блок</label>
+              <select name="block_id" id="r_block" class="form-select" required>
+                {% for b in blocks %}
+                  <option value="{{ b.id }}">{{ b.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">№ резидента/дома в блоке</label>
+              <input name="unit_number" id="r_unit" class="form-control" required maxlength="64">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Статус</label>
+              <select name="status" id="r_status" class="form-select" required>
+                <option value="ACTIVE">Активен</option>
+                <option value="INACTIVE">Не активен</option>
+              </select>
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label">Тип</label>
+              <select name="resident_type" id="r_type" class="form-select" required>
+                <option value="OWNER">Частный дом</option>
+                <option value="TENANT">Арендатор</option>
+                <option value="SUBTENANT">Субарендатор</option>
+                <option value="OFFICE">Офис</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Оформлено</label>
+              <select name="customer_type" id="r_ctype" class="form-select" required>
+                <option value="INDIVIDUAL">Индивидуальный</option>
+                <option value="LEGAL">Юридическое лицо</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Комментарий</label>
+              <input name="comment" id="r_comment" class="form-control">
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label">И.Ф.О.</label>
+              <input name="owner_full_name" id="r_owner" class="form-control">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Телефон</label>
+              <input name="owner_phone" id="r_phone" class="form-control">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">E-mail</label>
+              <input name="owner_email" id="r_email" type="email" class="form-control">
+            </div>
+          </div>
+
+          <hr class="my-3">
+
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="mb-0">Услуги</h6>
+            <button class="btn btn-sm btn-outline-primary" type="button" onclick="ResidentModal.addService()">Добавить услугу</button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="table table-sm align-middle" id="metersTable">
+              <thead>
+                <tr>
+                  <th style="width:16%;">Тип</th>
+                  <th style="width:16%;">Серийный №</th>
+                  <th style="width:8%;">Б/У?</th>
+                  <th style="width:16%;">Опорное</th>
+                  <th style="width:22%;">Тариф / Цена</th>
+                  <th style="width:8%;">НДС %</th>
+                  <th style="width:14%;">Удалить</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <input type="hidden" name="meters_json" id="meters_json">
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="residentSubmitBtn">Создать</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Тарифы для счётчиков (Е/Г/Вода). Для "Канализации" используем водные тарифы
+  const ALL_TARIFFS = [
+    {% for t in tariffs %}
+      {id: {{ t.id }}, name: {{ t.name|tojson }}, meter_type: {{ t.meter_type.value|tojson }} },
+    {% endfor %}
+  ];
+  const PRICE_PRESETS_SERVICE = ['0','250','450','575','750','900','OTHER'];
+  const PRICE_PRESETS_RENT    = ['1000','1500','2000','OTHER'];
+
+  const ResidentModal = (function(){
+    const form = document.getElementById('residentForm');
+    const title = document.getElementById('residentModalTitle');
+    const submitBtn = document.getElementById('residentSubmitBtn');
+    const alertBox = document.getElementById('residentAlert');
+    const tbody = document.querySelector('#metersTable tbody');
+
+    function reset(){
+      alertBox.classList.add('d-none');
+      alertBox.textContent = '';
+      form.reset();
+      tbody.innerHTML = '';
+    }
+
+    function setAction(url, submitText){ form.setAttribute('action', url); submitBtn.textContent = submitText; }
+
+    function tariffSelectFor(meterTypeValue, selectedId){
+      const select = document.createElement('select');
+      select.className = 'form-select form-select-sm';
+      const targetType = (meterTypeValue === 'SEWER') ? 'WATER' : meterTypeValue;
+      const filtered = ALL_TARIFFS.filter(t => t.meter_type === targetType);
+      filtered.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = t.name;
+        if (selectedId && Number(selectedId) === Number(t.id)) opt.selected = true;
+        select.appendChild(opt);
+      });
+      return select;
+    }
+
+    function pricePresetSelect(kind, amountInput){
+      const select = document.createElement('select');
+      select.className = 'form-select form-select-sm';
+      const presets = (kind==='SERVICE') ? PRICE_PRESETS_SERVICE : PRICE_PRESETS_RENT;
+      presets.forEach(v=>{
+        const opt=document.createElement('option'); opt.value=v; opt.textContent=(v==='OTHER'?'Другое':v);
+        select.appendChild(opt);
+      });
+      select.addEventListener('change', ()=>{
+        if (select.value === 'OTHER') { amountInput.disabled = false; amountInput.focus(); }
+        else { amountInput.disabled = true; amountInput.value = select.value === '0' ? '' : select.value; }
+      });
+      select.value = (kind==='SERVICE') ? '0' : '1000';
+      amountInput.value = (kind==='SERVICE') ? '' : '1000';
+      amountInput.disabled = (select.value !== 'OTHER');
+      return select;
+    }
+
+    function addService(){
+      const tr = document.createElement('tr');
+
+      // Тип
+      const tdType = document.createElement('td');
+      const selType = document.createElement('select');
+      selType.className = 'form-select form-select-sm';
+      [
+        {v:'ELECTRIC', t:'Электричество'},
+        {v:'GAS',      t:'Газ'},
+        {v:'WATER',    t:'Вода'},
+        {v:'SEWER',    t:'Канализация'},
+        {v:'SERVICE',  t:'Технические услуги'},
+        {v:'RENT',     t:'Аренда'}
+      ].forEach(o=>{ const opt=document.createElement('option'); opt.value=o.v; opt.textContent=o.t; selType.appendChild(opt); });
+      tdType.appendChild(selType);
+
+      // Серийник
+      const tdSerial = document.createElement('td');
+      const inSerial = document.createElement('input'); inSerial.className = 'form-control form-control-sm'; inSerial.placeholder='Серийный номер';
+      tdSerial.appendChild(inSerial);
+
+      // Б/У?
+      const tdUsed = document.createElement('td');
+      const chkUsed = document.createElement('input'); chkUsed.type='checkbox'; chkUsed.className='form-check-input';
+      tdUsed.appendChild(chkUsed);
+
+      // Опорное
+      const tdInitial = document.createElement('td');
+      const inInitial = document.createElement('input'); inInitial.type='number'; inInitial.step='0.0001'; inInitial.min='0'; inInitial.className='form-control form-control-sm'; inInitial.placeholder='0'; inInitial.disabled=true;
+      tdInitial.appendChild(inInitial);
+
+      // Тариф / Цена
+      const tdTariffOrPrice = document.createElement('td');
+
+      // НДС %
+      const tdVat = document.createElement('td');
+      const inVat = document.createElement('input'); inVat.type='number'; inVat.step='1'; inVat.min='0'; inVat.max='100'; inVat.className='form-control form-control-sm'; inVat.value='0';
+      tdVat.appendChild(inVat);
+
+      // Удалить
+      const tdDel = document.createElement('td');
+      const btnDel = document.createElement('button'); btnDel.type='button'; btnDel.className='btn btn-sm btn-outline-danger'; btnDel.textContent='Удалить'; btnDel.onclick=()=>tr.remove();
+      tdDel.appendChild(btnDel);
+
+      tr.appendChild(tdType); tr.appendChild(tdSerial); tr.appendChild(tdUsed); tr.appendChild(tdInitial);
+      tr.appendChild(tdTariffOrPrice); tr.appendChild(tdVat); tr.appendChild(tdDel);
+      tbody.appendChild(tr);
+
+      // начальная конфигурация под ELECTRIC
+      let currentKind = 'METER'; // 'METER' | 'SERVICE'
+      let selTariff = tariffSelectFor('ELECTRIC', null);
+      tdTariffOrPrice.appendChild(selTariff);
+
+      const amountWrap = document.createElement('div'); // для SERVICE/RENT
+      amountWrap.style.display = 'none';
+      amountWrap.className = 'd-flex gap-2';
+      const amountPreset = document.createElement('select'); amountPreset.className='form-select form-select-sm'; // заполнится ниже
+      const amountInput  = document.createElement('input'); amountInput.type='number'; amountInput.step='0.01'; amountInput.min='0'; amountInput.className='form-control form-control-sm'; amountInput.placeholder='Цена';
+      amountWrap.appendChild(amountPreset);
+      amountWrap.appendChild(amountInput);
+      tdTariffOrPrice.appendChild(amountWrap);
+
+      function switchToMeter(typeValue){
+        currentKind = 'METER';
+        tdSerial.style.display = '';
+        tdUsed.style.display = '';
+        tdInitial.style.display = '';
+        inInitial.disabled = !chkUsed.checked;
+        amountWrap.style.display = 'none';
+        selTariff = tariffSelectFor(typeValue, null);
+        tdTariffOrPrice.innerHTML = '';
+        tdTariffOrPrice.appendChild(selTariff);
+      }
+
+      function switchToService(kind){
+        currentKind = 'SERVICE';
+        tdSerial.style.display = 'none';
+        tdUsed.style.display = 'none';
+        tdInitial.style.display = 'none';
+        inInitial.disabled = true;
+        tdTariffOrPrice.innerHTML = '';
+        // пресеты
+        const preset = pricePresetSelect(kind, amountInput);
+        amountPreset.replaceWith(preset);
+        amountWrap.innerHTML = '';
+        amountWrap.appendChild(preset);
+        amountWrap.appendChild(amountInput);
+        amountWrap.style.display = '';
+        tdTariffOrPrice.appendChild(amountWrap);
+        // дефолт НДС = 0
+        inVat.value = '0';
+      }
+
+      selType.addEventListener('change', ()=>{
+        const v = selType.value;
+        if (v === 'SERVICE') switchToService('SERVICE');
+        else if (v === 'RENT') switchToService('RENT');
+        else switchToMeter(v);
+      });
+
+      // Б/У включает опорное
+      chkUsed.addEventListener('change', ()=>{ inInitial.disabled = !chkUsed.checked; if(!chkUsed.checked) inInitial.value=''; });
+
+      // По умолчанию — ELECTRIC
+      switchToMeter('ELECTRIC');
+
+      // публичные данные из строки -> объект для meters_json
+      tr.getPayload = function(){
+        const type = selType.value;
+        if (currentKind === 'SERVICE'){
+          // SERVICE / RENT
+          let amount = 0;
+          const sel = amountWrap.querySelector('select');
+          if (sel.value === 'OTHER') amount = parseFloat(amountInput.value || '0') || 0;
+          else amount = parseFloat(sel.value || '0') || 0;
+          const vat = parseInt(inVat.value || '0') || 0;
+          return {
+            kind: 'SERVICE',
+            service_type: (type === 'RENT') ? 'RENT' : 'SERVICE',
+            amount: amount,
+            vat_percent: vat,
+          };
+        } else {
+          // METER (ELECTRIC/GAS/WATER/SEWER)
+          return {
+            kind: 'METER',
+            meter_type: (type === 'SEWER') ? 'WATER' : type,
+            sewer: (type === 'SEWER'),  // пометка канализации
+            serial: (inSerial.value || '').trim(),
+            used: chkUsed.checked,
+            initial: chkUsed.checked ? (parseFloat(inInitial.value||'0')||0) : 0,
+            tariff_id: selTariff.value,
+          };
+        }
+      }
+    }
+
+    // собрать JSON
+    function collectServices(){
+      const items = [];
+      tbody.querySelectorAll('tr').forEach(tr=>{
+        if (typeof tr.getPayload === 'function'){
+          items.push(tr.getPayload());
+        }
+      });
+      return items;
+    }
+
+    form.addEventListener('submit', function(e){
+      try{
+        const items = collectServices();
+        document.getElementById('meters_json').value = JSON.stringify(items);
+      }catch(err){
+        e.preventDefault();
+        const alertBox = document.getElementById('residentAlert');
+        alertBox.textContent = err.message || 'Проверьте корректность данных';
+        alertBox.classList.remove('d-none');
+      }
+    });
+
+    return {
+      openCreate(){ reset(); title.textContent='Создать резидента'; setAction('/residents/create','Создать'); addService(); },
+      async openEdit(id){
+        reset(); title.textContent='Редактировать резидента'; setAction(`/residents/${id}/update`,'Сохранить');
+
+        const resp = await fetch(`/residents/${id}/json`);
+        if (!resp.ok){ const alertBox = document.getElementById('residentAlert'); alertBox.textContent='Не удалось загрузить данные'; alertBox.classList.remove('d-none'); return; }
+        const data = await resp.json();
+
+        document.getElementById('r_block').value = data.block_id;
+        document.getElementById('r_unit').value = data.unit_number;
+        document.getElementById('r_comment').value = data.comment || '';
+        document.getElementById('r_type').value = data.resident_type;
+        document.getElementById('r_ctype').value = data.customer_type;
+        document.getElementById('r_status').value = data.status;
+        document.getElementById('r_owner').value = data.owner_full_name || '';
+        document.getElementById('r_phone').value = data.owner_phone || '';
+        document.getElementById('r_email').value = data.owner_email || '';
+
+        (data.meters || []).forEach(m=>{
+          addService();
+          const tr = tbody.lastElementChild;
+          const selType = tr.querySelector('td:nth-child(1) select');
+
+          if (m.kind === 'SERVICE'){
+            selType.value = (m.service_type === 'RENT') ? 'RENT' : 'SERVICE';
+            const event = new Event('change'); selType.dispatchEvent(event);
+            const wrap = tr.querySelector('td:nth-child(5)'); // цена
+            const select = wrap.querySelector('select');
+            const amountInput = wrap.querySelector('input[type=number]');
+            const presets = (m.service_type==='RENT') ? PRICE_PRESETS_RENT : PRICE_PRESETS_SERVICE;
+            if (presets.includes(String(m.amount))){
+              select.value = String(m.amount);
+              amountInput.value = '';
+              amountInput.disabled = true;
+            } else {
+              select.value = 'OTHER';
+              amountInput.disabled = false;
+              amountInput.value = m.amount;
+            }
+            const vatInput = tr.querySelector('td:nth-child(6) input');
+            vatInput.value = m.vat_percent || 0;
+          } else {
+            selType.value = m.sewer ? 'SEWER' : m.meter_type;
+            selType.value = m.sewer ? 'SEWER' : m.meter_type;
+            const event = new Event('change'); selType.dispatchEvent(event);
+            // serial / used / initial / tariff
+            tr.querySelector('td:nth-child(2) input').value = m.serial || '';
+            const chk = tr.querySelector('td:nth-child(3) input'); chk.checked = !!m.used;
+            const init = tr.querySelector('td:nth-child(4) input'); init.disabled = !chk.checked; init.value = m.initial || '';
+            const selTariff = tr.querySelector('td:nth-child(5) select'); selTariff.value = m.tariff_id;
+            // НДС тут не используется
+            tr.querySelector('td:nth-child(6) input').value = 0;
+          }
+        });
+        if ((data.meters || []).length === 0) addService();
+      },
+      addService
+    }
+  })();
+</script>
+
+{% endblock %}
